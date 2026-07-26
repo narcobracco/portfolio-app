@@ -41,6 +41,10 @@
   th:first-child,td:first-child{text-align:left}
   th{color:var(--muted);font-weight:600;font-size:11.5px;text-transform:uppercase;letter-spacing:.3px;cursor:default}
   tbody tr:hover{background:var(--panel2)}
+  tbody tr.excl td{opacity:.34}
+  tbody tr.excl td.usecell{opacity:1}
+  th.usecell,td.usecell{text-align:center;width:38px;padding-left:4px;padding-right:4px}
+  td.usecell input{width:16px;height:16px;cursor:pointer;accent-color:var(--accent)}
   .tag{display:inline-block;padding:2px 8px;border-radius:20px;font-size:11px;background:var(--chip);color:var(--muted)}
   .tag.azionario{background:#1e3a5f;color:#8ec5ff}
   .tag.obbligazionario{background:#3d2f1a;color:#f5c97b}
@@ -124,7 +128,7 @@ const LS = {
 const state = {
   portfolio:null, market:{prezzi:{}}, breakdown:{byIsin:{}},
   history:{snapshots:[]}, assetHistory:{},
-  view:'dashboard', pfFilter:'ALL', charts:[]
+  view:'dashboard', pfFilter:'ALL', charts:[], excluded:new Set()
 };
 const CLASSI = ["azionario","obbligazionario","monetario","materie prime","bitcoin"];
 const TIPI = ["ETF","ETC","ETN","ETP","BTP","Fondo","Azione"];
@@ -217,9 +221,13 @@ function assetsFiltered(){
   }
   return list;
 }
-function totInvestito(){ return assetsFiltered().reduce((s,{a})=>s+valore(a),0); }
-function portfolioValue(pfId){ const p=state.portfolio.portafogli.find(x=>x.id===pfId); return p? p.assets.reduce((s,a)=>s+valore(a),0):0; }
-function totCosto(){ return assetsFiltered().reduce((s,{a})=>s+costo(a),0); }
+// flag "usa nei calcoli": un asset deselezionato (state.excluded) è escluso da
+// KPI, grafici e % — solo per la vista corrente, NON tocca i dati salvati.
+function assetIncluded(a){ return !state.excluded.has(a.id); }
+function assetsCalc(){ return assetsFiltered().filter(({a})=>assetIncluded(a)); }
+function totInvestito(){ return assetsCalc().reduce((s,{a})=>s+valore(a),0); }
+function portfolioValue(pfId){ const p=state.portfolio.portafogli.find(x=>x.id===pfId); return p? p.assets.filter(assetIncluded).reduce((s,a)=>s+valore(a),0):0; }
+function totCosto(){ return assetsCalc().reduce((s,{a})=>s+costo(a),0); }
 function liquiditaEntries(){  // conti visibili in base al portafoglio selezionato
   const liq=state.portfolio.liquidita||[];
   return state.pfFilter==='ALL' ? liq : liq.filter(c=>c.portafoglioId===state.pfFilter);
@@ -239,7 +247,7 @@ function classeAgg(cl){
   return cl;
 }
 function composizioneClassi(){
-  const m={}; for(const {a} of assetsFiltered()){ const k=classeAgg(a.classe); m[k]=(m[k]||0)+valore(a); } return m;
+  const m={}; for(const {a} of assetsCalc()){ const k=classeAgg(a.classe); m[k]=(m[k]||0)+valore(a); } return m;
 }
 function geoScopeFilter(a){
   const s=state.geoScope||'all';
@@ -249,7 +257,7 @@ function geoScopeFilter(a){
 }
 function concentrazionePaesi(){
   const m={};
-  for(const {a} of assetsFiltered()){
+  for(const {a} of assetsCalc()){
     if(!geoScopeFilter(a)) continue;
     const v=valore(a); const bd=state.breakdown.byIsin?.[a.isin];
     if(bd && bd.paesi){ for(const [p,w] of Object.entries(bd.paesi)) m[p]=(m[p]||0)+v*(w/100); }
@@ -296,7 +304,7 @@ function renderDashboard(){
   wrap.appendChild(pfSelector());
   const inv=totInvestito(), cost=totCosto(), liq=totLiquidita();
   const plTot=inv-cost, plPct=cost? plTot/cost*100:0;
-  const cedTot=assetsFiltered().reduce((s,{a})=>s+(Number(a.liquidazioni)||0),0);
+  const cedTot=assetsCalc().reduce((s,{a})=>s+(Number(a.liquidazioni)||0),0);
   const patrimonio=inv+liq;
   // KPI
   const k=el('<div class="grid kpis"></div>');
@@ -304,7 +312,7 @@ function renderDashboard(){
   k.appendChild(kpi('Investito', eur(inv), `costo ${eur(cost)}`));
   k.appendChild(kpi('P/L non realizzato', eur(plTot), cedTot>0?`${pct(plPct)} · +${eur(cedTot,0)} cedole → tot ${eur(plTot+cedTot,0)}`:pct(plPct), plTot>=0?'pos':'neg'));
   k.appendChild(kpi('Liquidità in banca', eur(liq), liquiditaEntries().filter(c=>c.banca).map(c=>c.banca).join(', ')||'—'));
-  const allA=assetsFiltered().map(x=>x.a); const wTer=terMedioPonderato(allA);
+  const allA=assetsCalc().map(x=>x.a); const wTer=terMedioPonderato(allA);
   if(wTer!=null) k.appendChild(kpi('TER medio ponderato', pct(wTer), `~${eur(costoAnnuoStimato(allA),0)}/anno di costi stimati`, wTer>1?'neg':''));
   wrap.appendChild(k);
   // charts
@@ -494,7 +502,9 @@ function assetTable(){
     const clTag = a.classe==='materie prime'?'materie':a.classe;
     const pAtt=priceUnit(a);
     const buy = live && pAtt < prezzoMeno10(a);   // sotto il prezzo medio −10% → occasione
-    return `<tr style="box-shadow:inset 4px 0 0 ${CLASS_COLOR[a.classe]||'#94a3b8'}" title="Classe: ${esc(a.classe)}">
+    const inc=assetIncluded(a);                   // false = escluso dai calcoli/grafici
+    return `<tr class="${inc?'':'excl'}" style="box-shadow:inset 4px 0 0 ${CLASS_COLOR[a.classe]||'#94a3b8'}" title="Classe: ${esc(a.classe)}${inc?'':' · ESCLUSO dai calcoli'}">
+      <td class="usecell"><input type="checkbox" data-toggle="${a.id}" ${inc?'checked':''} title="Usa questo asset nei calcoli e nei grafici"></td>
       <td><b>${esc(a.nome)}</b> <span class="pill">${esc(a.tipo)}</span>${buy?' <span class="pill" style="background:#12331f;color:#7be3a0">▼ DA COMPRARE</span>':''}<br><span class="muted" style="font-size:11px">${esc(pf.nome)} · ${esc(a.mercato)} · ${esc(a.isin)}${a.ticker?' · '+esc(a.ticker):''}</span></td>
       <td style="text-align:left" title="Accumulo / Distribuzione">${a.accDist?`<span class="pill" style="${a.accDist==='dist'?'background:#3d2f1a;color:#f5c97b':'background:#1e3d34;color:#7be3c0'}">${a.accDist==='dist'?'Dist':'Acc'}</span>`:'<span class="muted">—</span>'}</td>
       <td class="mono" title="costo annuo del prodotto (TER)">${(a.ter!=null&&a.ter!=='')?fmt(a.ter,2)+' %':'<span class="muted">—</span>'}</td>
@@ -504,18 +514,19 @@ function assetTable(){
       <td class="mono ${buy?'pos':''}">${pAtt!=null?fmt(pAtt):'—'} ${live?(buy?'<span title="sotto il prezzo medio −10% · occasione d\'acquisto" style="color:#7be3a0;font-size:13px">▼</span>':'<span class="pill" style="color:#7be3a0">live</span>'):'<span class="pill">n/d</span>'}</td>
       <td class="mono">${eur(v)}</td>
       <td class="mono ${p>=0?'pos':'neg'}">${eur(p)}<br><span style="font-size:11px">${pct(pp)}</span>${ced>0?`<br><span class="${totPL>=0?'pos':'neg'}" style="font-size:10.5px" title="rendimento totale = P/L di prezzo + cedole incassate (${eur(ced)})">↳ tot ${eur(totPL)} · ${pct(totPct)}</span>`:''}</td>
-      <td class="mono">${pct(attualePct,1)}</td>
-      <td class="mono">${pct(a.targetPct||0,1)}</td>
-      <td class="mono ${deltaEur>=0?'pos':'neg'}">${deltaEur>=0?'+':'−'} ${eur(Math.abs(deltaEur))}<br><span style="font-size:11px">${deltaPct>=0?'+':'−'} ${fmt(Math.abs(deltaPct),1)} p.p.</span></td>
+      <td class="mono">${inc?pct(attualePct,1):'<span class="muted">escl.</span>'}</td>
+      <td class="mono">${inc?pct(a.targetPct||0,1):'<span class="muted">—</span>'}</td>
+      <td class="mono ${inc?(deltaEur>=0?'pos':'neg'):''}">${inc?`${deltaEur>=0?'+':'−'} ${eur(Math.abs(deltaEur))}<br><span style="font-size:11px">${deltaPct>=0?'+':'−'} ${fmt(Math.abs(deltaPct),1)} p.p.</span>`:'<span class="muted">—</span>'}</td>
     </tr>`;
   }).join('');
-  const inv=list.reduce((s,{a})=>s+valore(a),0);
-  const cst=list.reduce((s,{a})=>s+costo(a),0);
+  const listInc=list.filter(({a})=>assetIncluded(a));   // i totali di piede ignorano gli esclusi
+  const inv=listInc.reduce((s,{a})=>s+valore(a),0);
+  const cst=listInc.reduce((s,{a})=>s+costo(a),0);
   const p=inv-cst;
-  const sumTarget=list.reduce((s,{a})=>s+(Number(a.targetPct)||0),0);
+  const sumTarget=listInc.reduce((s,{a})=>s+(Number(a.targetPct)||0),0);
   const targetCls = (state.detailTab||'all')==='all' && Math.abs(sumTarget-100)>=0.05 ? 'neg' : '';
   const quotaWhole = inv/tot*100;
-  const wTer = terMedioPonderato(list.map(x=>x.a));
+  const wTer = terMedioPonderato(listInc.map(x=>x.a));
   // tab
   const tabsEl=el('<div class="flex" style="gap:6px;margin-bottom:10px;flex-wrap:wrap"></div>');
   for(const t of DETAIL_TABS){
@@ -537,12 +548,12 @@ function assetTable(){
   const th=(k,label,left)=>`<th data-sort="${k}" style="cursor:pointer;user-select:none${left?';text-align:left':''}" title="ordina per ${label}">${label}${car(k)}</th>`;
   const card=el(`<div class="card" style="overflow-x:auto"><table>
     <thead><tr>
-      ${th('nome','Asset',true)}${th('ad','A/D',true)}${th('ter','TER')}${th('quote','Quote')}${th('pmedio','Prz. medio')}${th('meno10','Medio −10%')}${th('patt','Prz. attuale')}
+      <th class="usecell" title="Deseleziona per escludere l'asset da calcoli e grafici">✓</th>${th('nome','Asset',true)}${th('ad','A/D',true)}${th('ter','TER')}${th('quote','Quote')}${th('pmedio','Prz. medio')}${th('meno10','Medio −10%')}${th('patt','Prz. attuale')}
       ${th('valore','Valore')}${th('pl','P/L')}${th('pctatt','% attuale')}${th('pcttarget','% target')}${th('delta','Delta a target')}
     </tr></thead>
-    <tbody>${rows||'<tr><td colspan="12" class="muted">Nessun asset in questa categoria.</td></tr>'}</tbody>
+    <tbody>${rows||'<tr><td colspan="13" class="muted">Nessun asset in questa categoria.</td></tr>'}</tbody>
     <tfoot><tr style="font-weight:700">
-      <td>${tab.k==='all'?'Totale':tab.label}</td><td></td><td class="mono" title="TER medio ponderato">${wTer!=null?fmt(wTer,2)+' %':''}</td><td></td><td></td><td></td><td></td>
+      <td></td><td>${tab.k==='all'?'Totale':tab.label}</td><td></td><td class="mono" title="TER medio ponderato">${wTer!=null?fmt(wTer,2)+' %':''}</td><td></td><td></td><td></td><td></td>
       <td class="mono">${eur(inv)}</td><td class="mono ${p>=0?'pos':'neg'}">${eur(p)}</td><td class="mono">${pct(quotaWhole,1)}</td><td class="mono ${state.pfFilter!=='ALL'?targetCls:''}" title="somma delle % target (per portafoglio)">${state.pfFilter!=='ALL'?fmt(sumTarget,1)+' %':''}</td><td></td>
     </tr></tfoot>
   </table></div>`);
@@ -554,9 +565,24 @@ function assetTable(){
     else state.sort=null;   // torna al raggruppamento per classe
     render();
   });
+  // checkbox "Usa": esclude/reintegra l'asset da calcoli e grafici (solo vista, non salvato)
+  card.querySelectorAll('input[data-toggle]').forEach(cb=>cb.onchange=()=>{
+    const id=cb.dataset.toggle;
+    if(cb.checked) state.excluded.delete(id); else state.excluded.add(id);
+    render();
+  });
   const wrap=el('<div></div>'); wrap.append(tabsEl,card);
+  // avviso se ci sono asset esclusi dai calcoli, con reintegro rapido
+  const exclList=assetsFiltered().filter(({a})=>!assetIncluded(a));
+  if(exclList.length){
+    const names=exclList.map(({a})=>esc(a.nome)).join(', ');
+    const note=el(`<div class="card" style="margin-top:10px;border-color:#5a4620;background:#241d10;padding:10px 12px"><div class="flex"><span style="font-size:12.5px">🚫 <b>${exclList.length}</b> asset esclus${exclList.length>1?'i':'o'} da KPI, grafici e % (solo in questa vista, i dati non cambiano): <span class="muted">${names}</span></span><span class="grow"></span><button class="mini" data-reinc>↺ Reintegra tutti</button></div></div>`);
+    note.querySelector('[data-reinc]').onclick=()=>{ state.excluded.clear(); render(); };
+    wrap.append(note);
+  }
   const nota = state.sort? `Ordinato per <b>${state.sort.col}</b> (${state.sort.dir==='asc'?'crescente':'decrescente'}). Clicca ancora per invertire, un\'altra volta per tornare al raggruppamento per classe.` : 'Raggruppato per <b>classe</b>, poi valore. Clicca un\'intestazione per ordinare.';
   wrap.append(el(`<p class="hint">↕ ${nota}</p>`));
+  wrap.append(el('<p class="hint">✓ Togli la spunta nella prima colonna per <b>escludere un asset</b> (es. il monetario) da KPI, torte e percentuali e vedere il portafoglio “senza” quella posizione. È solo una simulazione: non modifica né salva nulla.</p>'));
   if(state.pfFilter==='ALL') wrap.append(el('<p class="hint">In vista “Tutti i portafogli”: <b>% attuale, % target e Delta</b> sono calcolate su ciascun <b>singolo portafoglio</b> di appartenenza (i target sono per-portafoglio). La colonna “% attuale” in fondo indica invece quanto pesa la categoria sul totale complessivo.</p>'));
   return wrap;
 }
