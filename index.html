@@ -607,7 +607,7 @@ function renderPortafogli(){
     card.querySelector('[data-a=add]').onclick=()=>editAsset(pf,null);
     card.querySelector('[data-a=del]').onclick=()=>{ if(confirm(`Eliminare il portafoglio "${pf.nome}" e i suoi asset?`)){ state.portfolio.portafogli=state.portfolio.portafogli.filter(x=>x!==pf); markDirty(); render(); } };
     if(pf.assets.length){
-      const t=el('<div style="overflow-x:auto;margin-top:6px"><table><thead><tr><th>Asset</th><th>Tipo</th><th>Classe</th><th>Mercato</th><th>Quote</th><th>Prz.medio</th><th>Medio −10%</th><th>Valore</th><th>Target%</th><th></th></tr></thead><tbody></tbody></table></div>');
+      const t=el('<div style="overflow-x:auto;margin-top:6px"><table><thead><tr><th>Asset</th><th>Tipo</th><th>Classe</th><th>Mercato</th><th>Quote</th><th>Prz.medio</th><th>Medio −10%</th><th>Valore</th><th>Target%</th><th class="usecell" title="Mostra il titolo sullo schermo del Raspberry">Raspberry</th><th></th></tr></thead><tbody></tbody></table></div>');
       const tb=t.querySelector('tbody');
       for(const a of [...pf.assets].sort(sortByClasseValore)){
         const r=el(`<tr style="box-shadow:inset 4px 0 0 ${CLASS_COLOR[a.classe]||'#94a3b8'}">
@@ -615,7 +615,9 @@ function renderPortafogli(){
           <td>${esc(a.tipo)}</td><td>${esc(a.classe)}</td><td>${esc(a.mercato)}</td>
           <td class="mono">${fmt(a.quote,0)}</td><td class="mono">${fmt(a.prezzoMedio)}</td><td class="mono">${fmt(prezzoMeno10(a))}</td>
           <td class="mono">${eur(valore(a))}</td><td class="mono">${fmt(a.targetPct||0)}</td>
+          <td class="usecell"><input type="checkbox" data-rpi ${a.raspberry===true?'checked':''} title="Mostra ${esc(a.nome)} sullo schermo del Raspberry"></td>
           <td><button class="mini" data-e>✎</button> <button class="mini danger" data-d>🗑</button></td></tr>`);
+        r.querySelector('[data-rpi]').onchange=e=>{ a.raspberry=e.target.checked; markDirty(); };
         r.querySelector('[data-e]').onclick=()=>editAsset(pf,a);
         r.querySelector('[data-d]').onclick=()=>{ if(confirm(`Eliminare ${a.nome}?`)){ pf.assets=pf.assets.filter(x=>x!==a); markDirty(); render(); } };
         tb.appendChild(r);
@@ -745,6 +747,7 @@ function editAsset(pf,a){
     <div class="frow"><label>TER % annuo</label><input id="f-ter" type="number" step="any" placeholder="solo fondi/ETF (es. 0.20) · vuoto per azioni/BTP" value="${a.ter??''}"></div>
     <div class="frow"><label>Accumulo / Distrib.</label><select id="f-ad"><option value="" ${!a.accDist?'selected':''}>— non specificato</option><option value="acc" ${a.accDist==='acc'?'selected':''}>Accumulo</option><option value="dist" ${a.accDist==='dist'?'selected':''}>Distribuzione (stacca cedole/dividendi)</option></select></div>
     <div class="frow"><label>Cedole incassate €</label><input id="f-ced" type="number" step="any" placeholder="proventi/dividendi già incassati (per il rendimento totale)" value="${a.liquidazioni??''}"></div>
+    <div class="frow"><label>Schermo Raspberry</label><label class="flex" style="color:var(--txt)"><input id="f-rpi" type="checkbox" style="width:16px;height:16px" ${a.raspberry===true?'checked':''}> Mostra questo titolo</label></div>
     <p class="hint">Prezzo medio −10% (calcolato): <b id="pm10">${a.prezzoMedio?fmt(a.prezzoMedio*0.9):'—'}</b>. Il “Simbolo Yahoo” serve per i prezzi live (per Borsa Italiana quasi sempre <code>TICKER.MI</code>).</p>
     ${geoHtml(a.isin)}
     <div class="modal-actions"><button class="toolbtn" id="cancel">Annulla</button><button class="add" id="ok">Salva</button></div></div>`);
@@ -757,7 +760,8 @@ function editAsset(pf,a){
       id:a.id||('a-'+Date.now()), nome, tipo:g('#f-tipo'), mercato:g('#f-mercato'), classe:g('#f-classe'),
       quote:Number(g('#f-quote')||0), prezzoMedio:Number(g('#f-pm')||0), prezzoQuote:g('#f-pq'),
       isin:g('#f-isin').trim(), ticker:g('#f-ticker').trim(), yahoo:g('#f-yahoo').trim(),
-      targetPct:g('#f-target')===''?0:Number(g('#f-target'))
+      targetPct:g('#f-target')===''?0:Number(g('#f-target')),
+      raspberry:m.querySelector('#f-rpi').checked
     };
     const pman=g('#f-pman'); if(pman!=='') obj.prezzoManuale=Number(pman);
     const ter=g('#f-ter'); if(ter!=='') obj.ter=Number(ter);
